@@ -4,10 +4,11 @@ import { FileText, Search, SearchX } from 'lucide-react';
 import type { Report, ReportCategory, ReportStatus } from '@/types';
 import { REPORT_CATEGORIES, REPORT_STATUSES } from '@/types';
 import { useAuth } from '@/context/AuthContext';
-import { useReports } from '@/hooks/useReports';
+import { useMyReports } from '@/hooks/useReports';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Input';
 import { STATUS_LABELS, formatDate } from '@/utils/format';
@@ -16,7 +17,7 @@ type SortKey = 'newest' | 'oldest' | 'priority' | 'title';
 
 export function MyReportsPage() {
   const { user } = useAuth();
-  const reports = useReports();
+  const { reports, loading, error } = useMyReports();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'' | ReportCategory>('');
   const [status, setStatus] = useState<'' | ReportStatus>('');
@@ -80,7 +81,19 @@ export function MyReportsPage() {
         </Select>
       </div>
 
-      {filtered.length ? (
+      {loading ? (
+        <div className="mt-6 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-card">
+          <SkeletonRows rows={5} />
+        </div>
+      ) : error ? (
+        <div className="mt-6 rounded-2xl border border-slate-200/80 bg-white shadow-card">
+          <EmptyState
+            icon={<FileText className="h-7 w-7" />}
+            title="Could not load reports"
+            message={error}
+          />
+        </div>
+      ) : filtered.length ? (
         <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
           <div className="hidden md:block">
             <table className="w-full text-left text-sm">

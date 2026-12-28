@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Building2,
@@ -17,39 +18,66 @@ import { REPORT_PRIORITIES, REPORT_STATUSES } from '@/types';
 import type { ReportPriority, ReportStatus } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { useReports, useUsers } from '@/hooks/useReports';
-import { reportStore } from '@/services/reportService';
-import { notificationStore } from '@/services/notificationService';
+import { useAllReports, useCitizens, useDepartments } from '@/hooks/useReports';
+import { adminReportService } from '@/services/adminReportService';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Field, Input, Select, Textarea } from '@/components/ui/Input';
+import { Field, Select, Textarea } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { ReportTimeline } from '@/components/reports/ReportTimeline';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { DEPARTMENTS, PRIORITY_LABELS, STATUS_LABELS, formatDate, formatDateTime } from '@/utils/format';
+import { SkeletonRows } from '@/components/ui/Skeleton';
+import { PRIORITY_LABELS, STATUS_LABELS, formatDate, formatDateTime } from '@/utils/format';
+
+const errMessage = (err: unknown): string =>
+  err instanceof Error ? err.message : 'Please try again.';
 
 export function AdminReportDetail() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const reports = useReports();
-  const users = useUsers();
+  const { reports, loading, error, refresh } = useAllReports();
+  const { users } = useCitizens();
+  const { departments } = useDepartments();
   const report = useMemo(() => reports.find((r) => r.id === id), [reports, id]);
 
   const [modal, setModal] = useState<'status' | 'resolve' | 'reject' | 'note' | 'assign' | null>(null);
   const [nextStatus, setNextStatus] = useState<ReportStatus | ''>('');
   const [statusNote, setStatusNote] = useState('');
   const [resolveNote, setResolveNote] = useState('');
+  const [resolveFile, setResolveFile] = useState<File | null>(null);
   const [resolveImage, setResolveImage] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [adminNote, setAdminNote] = useState('');
-  const [department, setDepartment] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [nextPriority, setNextPriority] = useState<ReportPriority | ''>('');
+  const [saving, setSaving] = useState(false);
 
   if (!user) return null;
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-5xl animate-fade-in">
+        <SkeletonRows rows={6} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState
+          icon={<AlertTriangle className="h-7 w-7" />}
+          title="Could not load this report"
+          message={error}
+          action={<Button onClick={refresh}>Try again</Button>}
+        />
+      </div>
+    );
+  }
 
   if (!report) {
     return (
@@ -65,70 +93,125 @@ export function AdminReportDetail() {
   }
 
   const citizen = users.find((u) => u.id === report.userId);
+  const assignedDepartmentName =
+    report.assignedDepartment ??
+    departments.find((d) => d.id === report.assignedDepartmentId)?.name ??
+    'Unassigned';
 
-  const saveStatus = () => {
+  const saveStatus = async () => {
     if (!nextStatus) return;
-    reportStore.updateReport(report.id, { status: nextStatus }, user.name, statusNote.trim() || undefined);
-    notificationStore.notifyStatusChange(report.id, nextStatus, user.name);
-    showToast({ type: 'success', title: 'Status updated', message: `${report.id} is now ${STATUS_LABELS[nextStatus]}.` });
-    setModal(null);
-    setStatusNote('');
+    setSaving(true);
+    try {
+      await adminReportService.saveReportUpdate({
+        reportId: report.id,
+        adminId: user.id,
+        oldStatus: report.status,
+        status: nextStatus,
+        note: statusNote,
+      });
+      refresh();
+      showToast({ type: 'success', title: 'Status updated', message: `This report is now ${STATUS_LABELS[nextStatus]}.` });
+      setModal(null);
+      setStatusNote('');
+    } catch (err) {
+      showToast({ type: 'error', title: 'Could not update status', message: errMessage(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const saveResolve = () => {
-    reportStore.updateReport(
-      report.id,
-      {
+  const saveResolve = async () => {
+    setSaving(true);
+    try {
+      let imagePath: string | null = null;
+      if (resolveFile) imagePath = await adminReportService.uploadResolutionImage(user.id, resolveFile);
+      const note = resolveNote.trim() || 'Resolved by field team.';
+      await adminReportService.saveReportUpdate({
+        reportId: report.id,
+        adminId: user.id,
+        oldStatus: report.status,
         status: 'resolved',
-        resolutionEvidence: {
-          imageUrl: resolveImage ?? undefined,
-          note: resolveNote.trim() || 'Resolved by field team.',
-          resolvedAt: new Date().toISOString(),
-        },
-      },
-      user.name,
-      resolveNote.trim() || 'Marked as resolved with evidence.'
-    );
-    notificationStore.notifyStatusChange(report.id, 'resolved', user.name);
-    showToast({ type: 'success', title: 'Report resolved', message: `Evidence saved and the citizen was notified.` });
-    setModal(null);
-    setResolveNote('');
-    setResolveImage(null);
+        note,
+        resolution: { note, imagePath, resolvedAt: new Date().toISOString() },
+      });
+      refresh();
+      showToast({ type: 'success', title: 'Report resolved', message: 'Evidence saved and the citizen was notified.' });
+      setModal(null);
+      setResolveNote('');
+      setResolveFile(null);
+      setResolveImage(null);
+    } catch (err) {
+      showToast({ type: 'error', title: 'Could not resolve report', message: errMessage(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const saveReject = () => {
+  const saveReject = async () => {
     if (!rejectReason.trim()) return;
-    reportStore.updateReport(report.id, { status: 'rejected' }, user.name, rejectReason.trim());
-    notificationStore.notifyStatusChange(report.id, 'rejected', user.name);
-    showToast({ type: 'warning', title: 'Report rejected', message: 'The citizen will see the reason in their report.' });
-    setModal(null);
-    setRejectReason('');
+    setSaving(true);
+    try {
+      await adminReportService.saveReportUpdate({
+        reportId: report.id,
+        adminId: user.id,
+        oldStatus: report.status,
+        status: 'rejected',
+        note: rejectReason.trim(),
+      });
+      refresh();
+      showToast({ type: 'warning', title: 'Report rejected', message: 'The citizen will see the reason in their report.' });
+      setModal(null);
+      setRejectReason('');
+    } catch (err) {
+      showToast({ type: 'error', title: 'Could not reject report', message: errMessage(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const saveNote = () => {
+  const saveNote = async () => {
     if (!adminNote.trim()) return;
-    reportStore.updateReport(report.id, { adminNotes: adminNote.trim() }, user.name);
-    showToast({ type: 'success', title: 'Note saved' });
-    setModal(null);
+    setSaving(true);
+    try {
+      await adminReportService.saveReportUpdate({
+        reportId: report.id,
+        adminId: user.id,
+        oldStatus: report.status,
+        note: adminNote.trim(),
+      });
+      refresh();
+      showToast({ type: 'success', title: 'Note saved' });
+      setModal(null);
+      setAdminNote('');
+    } catch (err) {
+      showToast({ type: 'error', title: 'Could not save note', message: errMessage(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const saveAssign = () => {
-    if (!department) return;
-    reportStore.updateReport(
-      report.id,
-      { assignedDepartment: department, ...(nextPriority ? { priority: nextPriority } : {}) },
-      user.name,
-      `Assigned to ${department}${nextPriority ? ` and priority set to ${PRIORITY_LABELS[nextPriority]}` : ''}.`
-    );
-    notificationStore.notify({
-      userId: report.userId,
-      title: 'Report assigned',
-      message: `${report.id} was assigned to ${department} by ${user.name}.`,
-      type: 'assignment',
-      reportId: report.id,
-    });
-    showToast({ type: 'success', title: 'Department assigned', message: department });
-    setModal(null);
+  const saveAssign = async () => {
+    if (!departmentId) return;
+    const departmentName = departments.find((d) => d.id === departmentId)?.name ?? 'a department';
+    setSaving(true);
+    try {
+      await adminReportService.saveReportUpdate({
+        reportId: report.id,
+        adminId: user.id,
+        oldStatus: report.status,
+        assignedDepartmentId: departmentId,
+        priority: nextPriority || undefined,
+        note: `Assigned to ${departmentName}${nextPriority ? ` and priority set to ${PRIORITY_LABELS[nextPriority]}` : ''}.`,
+      });
+      refresh();
+      showToast({ type: 'success', title: 'Department assigned', message: departmentName });
+      setModal(null);
+      setNextPriority('');
+    } catch (err) {
+      showToast({ type: 'error', title: 'Could not assign department', message: errMessage(err) });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -144,7 +227,7 @@ export function AdminReportDetail() {
           <p className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-500">
             <span className="inline-flex items-center gap-1.5"><Calendar className="h-4 w-4" /> {formatDate(report.createdAt)}</span>
             <span className="inline-flex items-center gap-1.5"><MapPin className="h-4 w-4" /> {report.locationName}</span>
-            {citizen && <span>Reported by {citizen.name}</span>}
+            {citizen && <span>Reported by {citizen.name}{citizen.email ? ` · ${citizen.email}` : ''}</span>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +245,7 @@ export function AdminReportDetail() {
           <Button size="sm" onClick={() => setModal('resolve')}>
             <BadgeCheck className="h-4 w-4" /> Mark resolved
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => setModal('assign')}>
+          <Button size="sm" variant="secondary" onClick={() => { setDepartmentId(report.assignedDepartmentId ?? ''); setModal('assign'); }}>
             <Building2 className="h-4 w-4" /> Assign department
           </Button>
           <Button size="sm" variant="secondary" onClick={() => setModal('note')}>
@@ -192,7 +275,7 @@ export function AdminReportDetail() {
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-slate-400">Subcategory</dt>
-                  <dd className="mt-0.5 font-medium text-navy-900">{report.subcategory}</dd>
+                  <dd className="mt-0.5 font-medium text-navy-900">{report.subcategory || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-slate-400">Coordinates</dt>
@@ -200,7 +283,15 @@ export function AdminReportDetail() {
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-slate-400">Department</dt>
-                  <dd className="mt-0.5 font-medium text-navy-900">{report.assignedDepartment ?? 'Unassigned'}</dd>
+                  <dd className="mt-0.5 font-medium text-navy-900">{assignedDepartmentName}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-slate-400">Citizen</dt>
+                  <dd className="mt-0.5 font-medium text-navy-900">{citizen?.name ?? 'Unknown'}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-slate-400">Email</dt>
+                  <dd className="mt-0.5 truncate font-medium text-navy-900">{citizen?.email ?? '—'}</dd>
                 </div>
               </dl>
               {report.adminNotes && (
@@ -234,7 +325,7 @@ export function AdminReportDetail() {
             <h2 className="flex items-center gap-2 text-base font-semibold text-navy-900">
               <Sparkles className="h-4 w-4 text-royal" /> AI analysis
             </h2>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600">{report.aiSummary}</p>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">{report.aiSummary || 'No AI summary was recorded for this report.'}</p>
             <div className="mt-4 flex items-center justify-between rounded-xl bg-off-white px-4 py-3">
               <span className="text-sm font-medium text-slate-600">AI confidence</span>
               <span className="text-sm font-bold text-royal">{report.aiConfidence}%</span>
@@ -243,13 +334,17 @@ export function AdminReportDetail() {
 
           <Card className="p-6">
             <h2 className="text-base font-semibold text-navy-900">Status history</h2>
-            <div className="mt-5"><ReportTimeline report={report} /></div>
+            {report.statusHistory.length ? (
+              <div className="mt-5"><ReportTimeline report={report} /></div>
+            ) : (
+              <p className="mt-3 text-sm text-slate-500">No history has been recorded yet.</p>
+            )}
           </Card>
         </div>
       </div>
 
       {/* Modals */}
-      <Modal open={modal === 'status'} onClose={() => setModal(null)} title={`Change status — ${report.id}`}>
+      <Modal open={modal === 'status'} onClose={() => setModal(null)} title="Change status">
         <div className="space-y-4">
           <Field label="New status">
             <Select value={nextStatus} onChange={(e) => setNextStatus(e.target.value as ReportStatus)}>
@@ -262,12 +357,12 @@ export function AdminReportDetail() {
           </Field>
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
-            <Button onClick={saveStatus} disabled={!nextStatus}><Save className="h-4 w-4" /> Update status</Button>
+            <Button onClick={saveStatus} disabled={!nextStatus} loading={saving}><Save className="h-4 w-4" /> Update status</Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={modal === 'resolve'} onClose={() => setModal(null)} title={`Resolve — ${report.id}`}>
+      <Modal open={modal === 'resolve'} onClose={() => setModal(null)} title="Resolve report">
         <div className="space-y-4">
           <Field label="Resolution note">
             <Textarea value={resolveNote} onChange={(e) => setResolveNote(e.target.value)} placeholder="What was done to fix this issue?" />
@@ -276,7 +371,12 @@ export function AdminReportDetail() {
             {resolveImage ? (
               <div className="relative">
                 <img src={resolveImage} alt="Resolution preview" className="h-40 w-full rounded-xl object-cover" />
-                <button onClick={() => setResolveImage(null)} className="absolute right-2 top-2 rounded-lg bg-white/90 px-2.5 py-1 text-xs font-semibold text-rose-600">Remove</button>
+                <button
+                  onClick={() => { setResolveImage(null); setResolveFile(null); }}
+                  className="absolute right-2 top-2 rounded-lg bg-white/90 px-2.5 py-1 text-xs font-semibold text-rose-600"
+                >
+                  Remove
+                </button>
               </div>
             ) : (
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 px-6 py-8 text-center transition-colors hover:border-royal hover:bg-royal/5">
@@ -289,7 +389,10 @@ export function AdminReportDetail() {
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) setResolveImage(URL.createObjectURL(f));
+                    if (f) {
+                      setResolveFile(f);
+                      setResolveImage(URL.createObjectURL(f));
+                    }
                   }}
                 />
               </label>
@@ -297,12 +400,12 @@ export function AdminReportDetail() {
           </Field>
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
-            <Button onClick={saveResolve}><BadgeCheck className="h-4 w-4" /> Mark as resolved</Button>
+            <Button onClick={saveResolve} loading={saving}><BadgeCheck className="h-4 w-4" /> Mark as resolved</Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={modal === 'reject'} onClose={() => setModal(null)} title={`Reject — ${report.id}`}>
+      <Modal open={modal === 'reject'} onClose={() => setModal(null)} title="Reject report">
         <div className="space-y-4">
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
             Rejection is visible to the citizen together with your reason.
@@ -312,31 +415,31 @@ export function AdminReportDetail() {
           </Field>
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
-            <Button variant="danger" onClick={saveReject} disabled={!rejectReason.trim()}>
+            <Button variant="danger" onClick={saveReject} disabled={!rejectReason.trim()} loading={saving}>
               <XCircle className="h-4 w-4" /> Reject report
             </Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={modal === 'note'} onClose={() => setModal(null)} title={`Add note — ${report.id}`}>
+      <Modal open={modal === 'note'} onClose={() => setModal(null)} title="Add note">
         <div className="space-y-4">
-          <Field label="Administrative note" hint="Internal context, visible in the report file.">
+          <Field label="Administrative note" hint="Internal context, visible in the report file and history.">
             <Textarea value={adminNote} onChange={(e) => setAdminNote(e.target.value)} placeholder="e.g. Contractor confirmed for site visit." />
           </Field>
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
-            <Button onClick={saveNote} disabled={!adminNote.trim()}><Save className="h-4 w-4" /> Save note</Button>
+            <Button onClick={saveNote} disabled={!adminNote.trim()} loading={saving}><Save className="h-4 w-4" /> Save note</Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={modal === 'assign'} onClose={() => setModal(null)} title={`Assign department — ${report.id}`}>
+      <Modal open={modal === 'assign'} onClose={() => setModal(null)} title="Assign department">
         <div className="space-y-4">
           <Field label="Department">
-            <Select value={department} onChange={(e) => setDepartment(e.target.value)}>
+            <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
               <option value="" disabled>Choose department</option>
-              {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
+              {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
           </Field>
           <Field label="Adjust priority" hint="Optional — update the priority alongside the assignment.">
@@ -347,7 +450,7 @@ export function AdminReportDetail() {
           </Field>
           <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
             <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
-            <Button onClick={saveAssign} disabled={!department}><Building2 className="h-4 w-4" /> Assign</Button>
+            <Button onClick={saveAssign} disabled={!departmentId} loading={saving}><Building2 className="h-4 w-4" /> Assign</Button>
           </div>
         </div>
       </Modal>

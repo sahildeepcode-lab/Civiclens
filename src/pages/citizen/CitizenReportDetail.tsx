@@ -10,22 +10,31 @@ import {
   Upload,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { useReports } from '@/hooks/useReports';
+import { useMyReports } from '@/hooks/useReports';
 import { Card } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { ReportTimeline } from '@/components/reports/ReportTimeline';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { formatDate, formatDateTime } from '@/utils/format';
 
 export function CitizenReportDetail() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const reports = useReports();
+  const { reports, loading } = useMyReports();
   const report = useMemo(() => reports.find((r) => r.id === id), [reports, id]);
 
   if (!user) return null;
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-4xl animate-fade-in">
+        <SkeletonRows rows={4} />
+      </div>
+    );
+  }
 
   if (!report) {
     return (

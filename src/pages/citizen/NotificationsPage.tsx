@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, CheckCheck, Tag } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCheck, Tag } from 'lucide-react';
 import type { AppNotification } from '@/types';
-import { useAuth } from '@/context/AuthContext';
-import { notificationStore } from '@/services/notificationService';
+import { useMyNotifications } from '@/hooks/useNotifications';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { timeAgo } from '@/utils/format';
@@ -18,19 +17,7 @@ const typeStyles: Record<AppNotification['type'], { dot: string; label: string }
 };
 
 export function NotificationsPage() {
-  const { user } = useAuth();
-  const [items, setItems] = useState<AppNotification[]>([]);
-
-  useEffect(() => {
-    if (!user) return;
-    const update = () => setItems(notificationStore.getForUser(user.id));
-    update();
-    return notificationStore.subscribe(update);
-  }, [user]);
-
-  if (!user) return null;
-
-  const unread = items.filter((n) => !n.isRead).length;
+  const { notifications, unreadCount, loading, error, markRead, markAllRead } = useMyNotifications();
 
   return (
     <div className="mx-auto max-w-3xl animate-fade-in">
@@ -38,19 +25,31 @@ export function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl">Notifications</h1>
           <p className="mt-1.5 text-slate-600">
-            {unread ? `${unread} unread update${unread > 1 ? 's' : ''}` : 'You are all caught up.'}
+            {unreadCount ? `${unreadCount} unread update${unreadCount > 1 ? 's' : ''}` : 'You are all caught up.'}
           </p>
         </div>
-        {unread > 0 && (
-          <Button variant="secondary" onClick={() => notificationStore.markAllRead(user.id)}>
+        {unreadCount > 0 && (
+          <Button variant="secondary" onClick={() => { void markAllRead().catch(() => {}); }}>
             <CheckCheck className="h-4 w-4" /> Mark all read
           </Button>
         )}
       </div>
 
-      {items.length ? (
+      {loading ? (
+        <div className="mt-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card">
+          <SkeletonRows rows={5} />
+        </div>
+      ) : error ? (
+        <Card className="mt-8">
+          <EmptyState
+            icon={<AlertTriangle className="h-7 w-7" />}
+            title="Could not load notifications"
+            message={error}
+          />
+        </Card>
+      ) : notifications.length ? (
         <Card className="mt-8 divide-y divide-slate-100">
-          {items.map((n) => {
+          {notifications.map((n) => {
             const meta = typeStyles[n.type];
             const body = (
               <div className="flex items-start gap-4 px-5 py-4 transition-colors hover:bg-slate-50/80 sm:px-6">
@@ -73,7 +72,7 @@ export function NotificationsPage() {
                     </span>
                     {n.reportId && (
                       <Link to={`/dashboard/reports/${n.reportId}`} className="font-semibold text-royal hover:text-royal-dark">
-                        View {n.reportId}
+                        View report
                       </Link>
                     )}
                     <span>{timeAgo(n.createdAt)}</span>
@@ -81,7 +80,7 @@ export function NotificationsPage() {
                 </div>
                 {!n.isRead && (
                   <button
-                    onClick={() => notificationStore.markRead(n.id)}
+                    onClick={() => { void markRead(n.id).catch(() => {}); }}
                     className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-royal transition-colors hover:bg-royal/10"
                   >
                     Mark read

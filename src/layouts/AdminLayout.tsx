@@ -15,7 +15,7 @@ import {
 import { Logo } from '@/components/ui/Logo';
 import { Avatar } from '@/components/ui/Avatar';
 import { useAuth } from '@/context/AuthContext';
-import { notificationStore } from '@/services/notificationService';
+import { useMyNotifications } from '@/hooks/useNotifications';
 import { cn } from '@/utils/cn';
 
 const nav = [
@@ -32,15 +32,7 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const [unread, setUnread] = useState(0);
-
-  useEffect(() => {
-    const update = () => {
-      if (user) setUnread(notificationStore.getForUser(user.id).filter((n) => !n.isRead).length);
-    };
-    update();
-    return notificationStore.subscribe(update);
-  }, [user]);
+  const { unreadCount: unread } = useMyNotifications();
 
   useEffect(() => setOpen(false), [location.pathname]);
 

@@ -63,15 +63,6 @@ export const PRIORITY_STYLES: Record<ReportPriority, string> = {
   critical: 'bg-rose-50 text-rose-700 ring-rose-200',
 };
 
-export const DEPARTMENTS = [
-  'Roads & Transport',
-  'Waste Services',
-  'Public Lighting',
-  'Water & Utilities',
-  'Drainage & Waterways',
-  'Parks & Public Spaces',
-];
-
 export const initials = (name: string): string =>
   name
     .split(' ')

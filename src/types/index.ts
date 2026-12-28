@@ -106,6 +106,7 @@ export interface ActivityEntry {
 export interface AIAnalysisResult {
   category: ReportCategory;
   subcategory: string;
+  title: string;
   description: string;
   priority: ReportPriority;
   confidence: number;

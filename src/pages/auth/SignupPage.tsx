@@ -51,7 +51,16 @@ export function SignupPage() {
     if (!validate()) return;
     setLoading(true);
     try {
-      await signup(name, email, password);
+      const result = await signup(name, email, password);
+      if (result.needsEmailConfirmation) {
+        showToast({
+          type: 'success',
+          title: 'Account created',
+          message: 'Check your inbox to confirm your email address, then sign in.',
+        });
+        navigate('/login');
+        return;
+      }
       showToast({
         type: 'success',
         title: 'Account created',

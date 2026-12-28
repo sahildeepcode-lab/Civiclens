@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, LogIn, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Input';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
-import { authService } from '@/services/authService';
 
 export function LoginPage() {
-  const { login, demoLogin } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { showToast } = useToast();
@@ -21,7 +20,6 @@ export function LoginPage() {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [demoLoading, setDemoLoading] = useState<string | null>(null);
 
   const from = (location.state as { from?: string } | null)?.from;
 
@@ -46,18 +44,6 @@ export function LoginPage() {
       setFormError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const demo = async (role: 'citizen' | 'authority') => {
-    setFormError('');
-    setDemoLoading(role);
-    try {
-      const user = await demoLogin(role);
-      showToast({ type: 'success', title: `Signed in as demo ${role}`, message: user.email });
-      navigate(role === 'authority' ? '/admin' : '/dashboard');
-    } finally {
-      setDemoLoading(null);
     }
   };
 
@@ -129,32 +115,6 @@ export function LoginPage() {
                 <LogIn className="h-4 w-4" /> Sign in
               </Button>
             </form>
-
-            <div className="mt-6 border-t border-slate-200 pt-6">
-              <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                <ShieldCheck className="h-4 w-4" /> Demo accounts — no password needed
-              </p>
-              <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                This is a clearly labelled demonstration login with sample data, not a secure
-                production authentication system. Production deployments replace it with a real
-                identity provider.
-              </p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {authService.demoAccounts.map((acc) => (
-                  <button
-                    key={acc.role}
-                    onClick={() => demo(acc.role)}
-                    disabled={demoLoading !== null}
-                    className="rounded-xl border border-slate-200 bg-off-white px-4 py-3 text-left transition-all hover:border-royal hover:bg-white disabled:opacity-60"
-                  >
-                    <p className="text-sm font-semibold text-navy-900">
-                      {demoLoading === acc.role ? 'Signing in…' : `${acc.label} demo`}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-slate-500">{acc.email}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
 
             <p className="mt-6 text-center text-sm text-slate-600">
               New to CivicLens?{' '}

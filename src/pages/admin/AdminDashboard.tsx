@@ -26,14 +26,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useReports, useUsers } from '@/hooks/useReports';
-import { reportStore } from '@/services/reportService';
+import type { ReportStatus } from '@/types';
+import { useAllReports, useCitizens, useRecentActivity } from '@/hooks/useReports';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { ChartCard } from '@/components/dashboard/ChartCard';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { Card } from '@/components/ui/Card';
-import { CATEGORY_COLORS } from '@/data/mockData';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonCard, SkeletonRows } from '@/components/ui/Skeleton';
+import { CATEGORY_COLORS, PRIORITY_ORDER } from '@/data/mockData';
 import { STATUS_LABELS, timeAgo } from '@/utils/format';
 
 const STATUS_PIE_COLORS: Record<string, string> = {
@@ -45,11 +47,32 @@ const STATUS_PIE_COLORS: Record<string, string> = {
 };
 
 export function AdminDashboard() {
-  const reports = useReports();
-  const users = useUsers();
-  const stats = useMemo(() => reportStore.getStatistics(), [reports]);
-  const highPriority = useMemo(() => reportStore.getHighPriority(5), [reports]);
-  const activity = useMemo(() => reportStore.getActivity().slice(0, 5), []);
+  const { reports, loading, error } = useAllReports();
+  const { users } = useCitizens();
+  const { activity } = useRecentActivity(5);
+
+  const stats = useMemo(() => {
+    const byStatus = (s: ReportStatus) => reports.filter((r) => r.status === s).length;
+    return {
+      total: reports.length,
+      pending: byStatus('pending'),
+      underReview: byStatus('under_review'),
+      inProgress: byStatus('in_progress'),
+      resolved: byStatus('resolved'),
+      critical: reports.filter(
+        (r) => r.priority === 'critical' && r.status !== 'resolved' && r.status !== 'rejected'
+      ).length,
+    };
+  }, [reports]);
+
+  const highPriority = useMemo(
+    () =>
+      reports
+        .filter((r) => r.status !== 'resolved' && r.status !== 'rejected')
+        .sort((a, b) => PRIORITY_ORDER[b.priority] - PRIORITY_ORDER[a.priority])
+        .slice(0, 5),
+    [reports]
+  );
 
   const byCategory = useMemo(() => {
     const counts = new Map<string, number>();
@@ -60,19 +83,33 @@ export function AdminDashboard() {
   }, [reports]);
 
   const overTime = useMemo(() => {
-    const weeks = new Map<string, number>();
+    const weeks = new Map<string, { reports: number; resolved: number }>();
+    const weekKey = (iso: string) => {
+      const d = new Date(iso);
+      d.setDate(d.getDate() - d.getDay());
+      return `${d.getMonth() + 1}/${d.getDate()}`;
+    };
     reports.forEach((r) => {
-      const d = new Date(r.createdAt);
-      const key = `${d.getMonth() + 1}/${d.getDate() - d.getDay()}`;
-      weeks.set(key, (weeks.get(key) ?? 0) + 1);
+      const key = weekKey(r.createdAt);
+      const cur = weeks.get(key) ?? { reports: 0, resolved: 0 };
+      cur.reports += 1;
+      weeks.set(key, cur);
     });
+    reports
+      .filter((r) => r.status === 'resolved')
+      .forEach((r) => {
+        const key = weekKey(r.updatedAt);
+        const cur = weeks.get(key) ?? { reports: 0, resolved: 0 };
+        cur.resolved += 1;
+        weeks.set(key, cur);
+      });
     return Array.from(weeks.entries())
       .sort((a, b) => {
         const [am, ad] = a[0].split('/').map(Number);
         const [bm, bd] = b[0].split('/').map(Number);
         return am * 31 + ad - (bm * 31 + bd);
       })
-      .map(([week, count]) => ({ week: `Wk of ${week}`, reports: count, resolved: Math.max(0, count - 1) }));
+      .map(([week, v]) => ({ week: `Wk of ${week}`, reports: v.reports, resolved: v.resolved }));
   }, [reports]);
 
   const statusDist = useMemo(
@@ -103,6 +140,37 @@ export function AdminDashboard() {
     fontSize: '12px',
   };
 
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-7xl animate-fade-in">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl">Operations Overview</h1>
+          <p className="mt-1.5 text-slate-600">City-wide picture of reports, priorities and resolution performance.</p>
+        </div>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <SkeletonCard key={i} />
+          ))}
+        </div>
+        <Card className="mt-6 px-6 py-5">
+          <SkeletonRows rows={6} />
+        </Card>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState
+          icon={<AlertTriangle className="h-7 w-7" />}
+          title="Could not load the dashboard"
+          message={error}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-7xl animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -125,7 +193,7 @@ export function AdminDashboard() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <ChartCard title="Reports by Category" subtitle="Demonstration dataset">
+        <ChartCard title="Reports by Category" subtitle="Live report data">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={byCategory} layout="vertical" margin={{ left: 40, right: 12 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" horizontal={false} />
@@ -167,7 +235,7 @@ export function AdminDashboard() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Geographic Issue Distribution" subtitle="Reports per district (sample coordinates)">
+        <ChartCard title="Geographic Issue Distribution" subtitle="Reports per district">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={geo} margin={{ left: -22, right: 12 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" vertical={false} />
@@ -186,32 +254,40 @@ export function AdminDashboard() {
             <h2 className="text-base font-semibold text-navy-900">Recent reports</h2>
             <Link to="/admin/reports" className="text-sm font-semibold text-royal hover:text-royal-dark">View all</Link>
           </div>
-          <ul className="divide-y divide-slate-100">
-            {reports.slice(0, 5).map((r) => {
-              const citizen = users.find((u) => u.id === r.userId);
-              return (
-                <li key={r.id}>
-                  <Link to={`/admin/reports/${r.id}`} className="flex items-center gap-4 px-6 py-4 transition-colors hover:bg-slate-50">
-                    {r.imageUrls[0] ? (
-                      <img src={r.imageUrls[0]} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
-                    ) : (
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
-                        <FileText className="h-5 w-5" />
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-navy-900">{r.title}</p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {r.id} · {citizen?.name ?? 'Unknown'} · {timeAgo(r.createdAt)}
-                      </p>
-                    </div>
-                    <PriorityBadge priority={r.priority} className="hidden sm:inline-flex" />
-                    <StatusBadge status={r.status} />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          {reports.length ? (
+            <ul className="divide-y divide-slate-100">
+              {reports.slice(0, 5).map((r) => {
+                const citizen = users.find((u) => u.id === r.userId);
+                return (
+                  <li key={r.id}>
+                    <Link to={`/admin/reports/${r.id}`} className="flex items-center gap-4 px-6 py-4 transition-colors hover:bg-slate-50">
+                      {r.imageUrls[0] ? (
+                        <img src={r.imageUrls[0]} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+                      ) : (
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+                          <FileText className="h-5 w-5" />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-navy-900">{r.title}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {r.id} · {citizen?.name ?? 'Unknown'} · {timeAgo(r.createdAt)}
+                        </p>
+                      </div>
+                      <PriorityBadge priority={r.priority} className="hidden sm:inline-flex" />
+                      <StatusBadge status={r.status} />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <EmptyState
+              icon={<FileText className="h-7 w-7" />}
+              title="No reports yet"
+              message="Citizen reports will appear here as soon as they are submitted."
+            />
+          )}
         </Card>
 
         <div className="space-y-6">
@@ -221,20 +297,24 @@ export function AdminDashboard() {
                 <AlertTriangle className="h-4 w-4 text-rose-500" /> High-priority open issues
               </h2>
             </div>
-            <ul className="divide-y divide-slate-100">
-              {highPriority.map((r) => (
-                <li key={r.id}>
-                  <Link to={`/admin/reports/${r.id}`} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50">
-                    <PriorityBadge priority={r.priority} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-navy-900">{r.title}</p>
-                      <p className="text-xs text-slate-400">{r.locationName}</p>
-                    </div>
-                    <Eye className="h-4 w-4 shrink-0 text-slate-300" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            {highPriority.length ? (
+              <ul className="divide-y divide-slate-100">
+                {highPriority.map((r) => (
+                  <li key={r.id}>
+                    <Link to={`/admin/reports/${r.id}`} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50">
+                      <PriorityBadge priority={r.priority} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-navy-900">{r.title}</p>
+                        <p className="text-xs text-slate-400">{r.locationName}</p>
+                      </div>
+                      <Eye className="h-4 w-4 shrink-0 text-slate-300" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">No open high-priority issues.</p>
+            )}
           </Card>
 
           <Card>
@@ -243,22 +323,26 @@ export function AdminDashboard() {
                 <FolderKanban className="h-4 w-4 text-royal" /> Recent admin activity
               </h2>
             </div>
-            <ul className="divide-y divide-slate-100">
-              {activity.map((a) => (
-                <li key={a.id} className="px-5 py-3.5">
-                  <p className="text-sm text-slate-600">
-                    <span className="font-semibold text-navy-900">{a.actor}</span> {a.message}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">{timeAgo(a.createdAt)}</p>
-                </li>
-              ))}
-            </ul>
+            {activity.length ? (
+              <ul className="divide-y divide-slate-100">
+                {activity.map((a) => (
+                  <li key={a.id} className="px-5 py-3.5">
+                    <p className="text-sm text-slate-600">
+                      <span className="font-semibold text-navy-900">{a.actor}</span> {a.message}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">{timeAgo(a.createdAt)}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">No recent activity yet.</p>
+            )}
           </Card>
         </div>
       </div>
 
       <p className="mt-6 flex items-center gap-2 text-xs text-slate-400">
-        <BarChart3 className="h-3.5 w-3.5" /> All charts reflect the local demonstration dataset, not live city data.
+        <BarChart3 className="h-3.5 w-3.5" /> All charts reflect live report data stored in Supabase.
       </p>
     </div>
   );

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, FileText, Search, SearchX } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Search, SearchX } from 'lucide-react';
 import type { Report, ReportCategory, ReportPriority, ReportStatus } from '@/types';
 import { REPORT_CATEGORIES, REPORT_PRIORITIES, REPORT_STATUSES } from '@/types';
-import { useReports, useUsers } from '@/hooks/useReports';
+import { useAllReports, useCitizens } from '@/hooks/useReports';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Select } from '@/components/ui/Input';
 import { PRIORITY_LABELS, STATUS_LABELS, formatDate } from '@/utils/format';
 import { PRIORITY_ORDER } from '@/data/mockData';
@@ -16,8 +17,8 @@ type SortCol = 'id' | 'title' | 'category' | 'citizen' | 'location' | 'priority'
 const PAGE_SIZE = 8;
 
 export function AdminReportsPage() {
-  const reports = useReports();
-  const users = useUsers();
+  const { reports, loading, error } = useAllReports();
+  const { users } = useCitizens();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'' | ReportCategory>('');
   const [status, setStatus] = useState<'' | ReportStatus>('');
@@ -113,93 +114,117 @@ export function AdminReportsPage() {
         </Select>
       </div>
 
-      <p className="mt-4 text-sm text-slate-500">
-        {filtered.length} report{filtered.length !== 1 && 's'} found
-      </p>
-
-      {paged.length ? (
-        <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[64rem] text-left text-sm">
-              <thead className="bg-off-white">
-                <tr className="border-b border-slate-200">
-                  <Th col="id">Report ID</Th>
-                  <Th col="title">Issue</Th>
-                  <Th col="category">Category</Th>
-                  <Th col="citizen">Citizen</Th>
-                  <Th col="location">Location</Th>
-                  <Th col="priority">Priority</Th>
-                  <Th col="status">Status</Th>
-                  <Th col="createdAt">Submitted</Th>
-                  <Th className="text-right">Actions</Th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {paged.map((r) => {
-                  const citizen = users.find((u) => u.id === r.userId);
-                  return (
-                    <tr key={r.id} className="transition-colors hover:bg-slate-50/80">
-                      <td className="whitespace-nowrap px-4 py-3.5 text-xs font-bold text-royal">{r.id}</td>
-                      <td className="max-w-[16rem] px-4 py-3.5">
-                        <p className="truncate font-semibold text-navy-900">{r.title}</p>
-                        <p className="text-xs text-slate-400">{r.subcategory}</p>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{r.category}</td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{citizen?.name ?? 'Unknown'}</td>
-                      <td className="max-w-[12rem] px-4 py-3.5"><p className="truncate text-slate-600">{r.locationName}</p></td>
-                      <td className="px-4 py-3.5"><PriorityBadge priority={r.priority} /></td>
-                      <td className="px-4 py-3.5"><StatusBadge status={r.status} /></td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">{formatDate(r.createdAt)}</td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                        <Link to={`/admin/reports/${r.id}`} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-royal transition-colors hover:bg-royal/10">
-                          Manage
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4">
-            <p className="text-xs text-slate-500">
-              Page {safePage} of {totalPages} · showing {paged.length} of {filtered.length}
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={safePage <= 1}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" /> Prev
-              </button>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={safePage >= totalPages}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-slate-50 disabled:opacity-40"
-              >
-                Next <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
+      {loading ? (
+        <div className="mt-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card">
+          <SkeletonRows rows={6} />
         </div>
-      ) : (
+      ) : error ? (
         <div className="mt-3 rounded-2xl border border-slate-200/80 bg-white shadow-card">
           <EmptyState
-            icon={<SearchX className="h-7 w-7" />}
-            title="No reports match your filters"
-            message="Adjust the search or clear filters to see more of the dataset."
-            action={
-              <button
-                onClick={() => { setQuery(''); setCategory(''); setStatus(''); setPriority(''); setPage(1); }}
-                className="inline-flex items-center gap-2 rounded-xl bg-royal px-5 py-2.5 text-sm font-semibold text-white hover:bg-royal-dark"
-              >
-                <FileText className="h-4 w-4" /> Clear filters
-              </button>
-            }
+            icon={<AlertTriangle className="h-7 w-7" />}
+            title="Could not load reports"
+            message={error}
           />
         </div>
+      ) : (
+        <>
+          <p className="mt-4 text-sm text-slate-500">
+            {filtered.length} report{filtered.length !== 1 && 's'} found
+          </p>
+
+          {paged.length ? (
+            <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[64rem] text-left text-sm">
+                  <thead className="bg-off-white">
+                    <tr className="border-b border-slate-200">
+                      <Th col="id">Report ID</Th>
+                      <Th col="title">Issue</Th>
+                      <Th col="category">Category</Th>
+                      <Th col="citizen">Citizen</Th>
+                      <Th col="location">Location</Th>
+                      <Th col="priority">Priority</Th>
+                      <Th col="status">Status</Th>
+                      <Th col="createdAt">Submitted</Th>
+                      <Th className="text-right">Actions</Th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paged.map((r) => {
+                      const citizen = users.find((u) => u.id === r.userId);
+                      return (
+                        <tr key={r.id} className="transition-colors hover:bg-slate-50/80">
+                          <td className="whitespace-nowrap px-4 py-3.5 text-xs font-bold text-royal">{r.id}</td>
+                          <td className="max-w-[16rem] px-4 py-3.5">
+                            <p className="truncate font-semibold text-navy-900">{r.title}</p>
+                            <p className="text-xs text-slate-400">{r.subcategory}</p>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{r.category}</td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{citizen?.name ?? 'Unknown'}</td>
+                          <td className="max-w-[12rem] px-4 py-3.5"><p className="truncate text-slate-600">{r.locationName}</p></td>
+                          <td className="px-4 py-3.5"><PriorityBadge priority={r.priority} /></td>
+                          <td className="px-4 py-3.5"><StatusBadge status={r.status} /></td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">{formatDate(r.createdAt)}</td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                            <Link to={`/admin/reports/${r.id}`} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-royal transition-colors hover:bg-royal/10">
+                              Manage
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4">
+                <p className="text-xs text-slate-500">
+                  Page {safePage} of {totalPages} · showing {paged.length} of {filtered.length}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                  </button>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Next <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-2xl border border-slate-200/80 bg-white shadow-card">
+              {reports.length === 0 ? (
+                <EmptyState
+                  icon={<FileText className="h-7 w-7" />}
+                  title="No reports yet"
+                  message="Citizen reports will appear here once they are submitted."
+                />
+              ) : (
+                <EmptyState
+                  icon={<SearchX className="h-7 w-7" />}
+                  title="No reports match your filters"
+                  message="Adjust the search or clear filters to see more reports."
+                  action={
+                    <button
+                      onClick={() => { setQuery(''); setCategory(''); setStatus(''); setPriority(''); setPage(1); }}
+                      className="inline-flex items-center gap-2 rounded-xl bg-royal px-5 py-2.5 text-sm font-semibold text-white hover:bg-royal-dark"
+                    >
+                      <FileText className="h-4 w-4" /> Clear filters
+                    </button>
+                  }
+                />
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

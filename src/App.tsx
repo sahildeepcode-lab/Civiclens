@@ -25,8 +25,6 @@ import { AnalyticsPage } from '@/pages/admin/AnalyticsPage';
 import { UsersPage } from '@/pages/admin/UsersPage';
 import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage';
 import { NotFoundPage } from '@/pages/public/NotFoundPage';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { ShieldOff } from 'lucide-react';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -36,26 +34,43 @@ function ScrollToTop() {
   return null;
 }
 
+/** Landing route for a given app role (derived from the DB profile, see authService). */
+function homeFor(role: 'citizen' | 'authority'): string {
+  return role === 'authority' ? '/admin' : '/dashboard';
+}
+
+/** Full-page loader shown while the session and profile are being resolved. */
+function AuthLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-off-white">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-royal" />
+        <p className="text-sm font-medium text-slate-500">Loading…</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Guards a route by role. The role always comes from the authenticated user's
+ * database profile (see authService) — never from client input or user metadata.
+ */
 function RequireRole({ role, children }: { role: 'citizen' | 'authority'; children: React.ReactNode }) {
   const { user, ready } = useAuth();
-  if (!ready) return null;
-  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
-  if (user.role !== role) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <EmptyState
-          icon={<ShieldOff className="h-7 w-7" />}
-          title={role === 'citizen' ? 'This area is for citizens' : 'This area is for city authorities'}
-          message={`You are signed in as ${user.role === 'citizen' ? 'a citizen' : 'an authority account'}. Switch accounts to continue.`}
-          action={
-            <a href="/" className="rounded-xl bg-royal px-5 py-2.5 text-sm font-semibold text-white hover:bg-royal-dark">
-              Back to home
-            </a>
-          }
-        />
-      </div>
-    );
-  }
+  const location = useLocation();
+
+  if (!ready) return <AuthLoading />;
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
+  if (user.role !== role) return <Navigate to={homeFor(user.role)} replace />;
+
+  return <>{children}</>;
+}
+
+/** Keeps already-authenticated users away from the public auth pages. */
+function RedirectIfAuthed({ children }: { children: React.ReactNode }) {
+  const { user, ready } = useAuth();
+  if (!ready) return <AuthLoading />;
+  if (user) return <Navigate to={homeFor(user.role)} replace />;
   return <>{children}</>;
 }
 
@@ -71,8 +86,22 @@ export default function App() {
             <Route path="/explore" element={<ExplorePage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/signup" element={<SignupPage />} />
+          <Route
+            path="/login"
+            element={
+              <RedirectIfAuthed>
+                <LoginPage />
+              </RedirectIfAuthed>
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              <RedirectIfAuthed>
+                <SignupPage />
+              </RedirectIfAuthed>
+            }
+          />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
           <Route

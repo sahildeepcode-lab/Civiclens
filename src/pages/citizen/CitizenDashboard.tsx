@@ -2,16 +2,16 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, Bell, CheckCircle2, Clock, FileText, Lightbulb, MapPinPlus } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { useReports } from '@/hooks/useReports';
-import { notificationStore } from '@/services/notificationService';
-import { reportStore } from '@/services/reportService';
+import { useMyReports } from '@/hooks/useReports';
+import { useMyNotifications } from '@/hooks/useNotifications';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { PriorityBadge } from '@/components/ui/PriorityBadge';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
-import { formatDate, timeAgo } from '@/utils/format';
+import { STATUS_LABELS, formatDate, timeAgo } from '@/utils/format';
 
 const guidance = [
   'Take the photo as close as you safely can — it helps the AI classify correctly.',
@@ -21,7 +21,7 @@ const guidance = [
 
 export function CitizenDashboard() {
   const { user } = useAuth();
-  const reports = useReports();
+  const { reports, loading } = useMyReports();
   const myReports = useMemo(() => (user ? reports.filter((r) => r.userId === user.id) : []), [reports, user]);
   const stats = useMemo(
     () => ({
@@ -32,8 +32,26 @@ export function CitizenDashboard() {
     }),
     [myReports]
   );
-  const notifications = user ? notificationStore.getForUser(user.id).slice(0, 3) : [];
-  const activity = reportStore.getActivity().slice(0, 4);
+  const { notifications } = useMyNotifications();
+  const recentNotifications = notifications.slice(0, 3);
+  const activity = useMemo(
+    () =>
+      myReports
+        .flatMap((r) =>
+          r.statusHistory.map((h) => ({
+            id: `${r.id}-${h.id}`,
+            actor: h.updatedBy,
+            message:
+              h.status === 'pending'
+                ? `submitted "${r.title}".`
+                : `updated "${r.title}" to ${STATUS_LABELS[h.status]}${h.note ? ` — ${h.note}` : ''}.`,
+            createdAt: h.createdAt,
+          }))
+        )
+        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+        .slice(0, 4),
+    [myReports]
+  );
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-in">
@@ -64,7 +82,11 @@ export function CitizenDashboard() {
               View all
             </Link>
           </div>
-          {myReports.length ? (
+          {loading ? (
+            <div className="px-6 py-5">
+              <SkeletonRows rows={4} />
+            </div>
+          ) : myReports.length ? (
             <div className="divide-y divide-slate-100">
               {myReports.slice(0, 5).map((r) => (
                 <Link
@@ -110,9 +132,9 @@ export function CitizenDashboard() {
                 View all
               </Link>
             </div>
-            {notifications.length ? (
+            {recentNotifications.length ? (
               <ul className="divide-y divide-slate-100">
-                {notifications.map((n) => (
+                {recentNotifications.map((n) => (
                   <li key={n.id} className="px-5 py-3.5">
                     <div className="flex items-start gap-2.5">
                       {!n.isRead && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-royal" />}
@@ -158,15 +180,21 @@ export function CitizenDashboard() {
           </h2>
         </div>
         <ul className="divide-y divide-slate-100">
-          {activity.map((a) => (
-            <li key={a.id} className="flex items-center gap-3 px-6 py-3.5 text-sm">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-royal" />
-              <p className="min-w-0 flex-1 truncate text-slate-600">
-                <span className="font-medium text-navy-900">{a.actor}</span> {a.message}
-              </p>
-              <span className="shrink-0 text-xs text-slate-400">{timeAgo(a.createdAt)}</span>
+          {activity.length ? (
+            activity.map((a) => (
+              <li key={a.id} className="flex items-center gap-3 px-6 py-3.5 text-sm">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-royal" />
+                <p className="min-w-0 flex-1 truncate text-slate-600">
+                  <span className="font-medium text-navy-900">{a.actor}</span> {a.message}
+                </p>
+                <span className="shrink-0 text-xs text-slate-400">{timeAgo(a.createdAt)}</span>
+              </li>
+            ))
+          ) : (
+            <li className="px-6 py-8 text-center text-sm text-slate-500">
+              Updates on your reports will appear here.
             </li>
-          ))}
+          )}
         </ul>
       </Card>
     </div>

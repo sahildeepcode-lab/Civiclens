@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Camera,
@@ -15,8 +16,7 @@ import { REPORT_CATEGORIES, REPORT_PRIORITIES } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/ToastProvider';
 import { aiService } from '@/services/aiService';
-import { reportStore } from '@/services/reportService';
-import { notificationStore } from '@/services/notificationService';
+import { citizenReportService } from '@/services/citizenReportService';
 import { ImageUploader } from '@/components/reports/ImageUploader';
 import { LocationPicker } from '@/components/reports/LocationPicker';
 import type { PickedLocation } from '@/components/reports/LocationPicker';
@@ -50,6 +50,7 @@ export function ReportIssuePage() {
   const [analysing, setAnalysing] = useState(false);
   const [aiStep, setAiStep] = useState(0);
   const [aiResult, setAiResult] = useState<AIAnalysisResult | null>(null);
+  const [aiError, setAiError] = useState('');
   const [aiUsed, setAiUsed] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ReportCategory | ''>('');
@@ -75,12 +76,28 @@ export function ReportIssuePage() {
   if (!user) return null;
 
   const runAnalysis = async () => {
+    if (!file) {
+      setAiError('Add a photo before running the AI analysis.');
+      return;
+    }
     setAnalysing(true);
+    setAiError('');
     setAiStep(0);
-    const result = await aiService.analyseImage(file);
-    setAiResult(result);
-    setAiUsed(true);
-    setAnalysing(false);
+    try {
+      const result = await aiService.analyseImage(file);
+      setAiResult(result);
+      setAiUsed(true);
+      // Pre-fill the editable fields with the AI suggestions; the citizen can change anything.
+      setTitle((prev) => prev || result.title);
+      setCategory(result.category);
+      setSubcategory((prev) => prev || result.subcategory);
+      setDescription((prev) => prev || result.description);
+      setPriority(result.priority);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI analysis failed. Please try again.');
+    } finally {
+      setAnalysing(false);
+    }
   };
 
   const next = () => {
@@ -104,46 +121,35 @@ export function ReportIssuePage() {
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
-    if (!title.trim() || !category || !description.trim() || !priority || !location) return;
+    if (!user || !title.trim() || !category || !description.trim() || !priority || !location) return;
     setSubmitting(true);
-    await new Promise((r) => setTimeout(r, 900));
-    const report = reportStore.addReport({
-      id: `CL-${1060 + Math.floor(Math.random() * 900) + reportStore.getAll().length}`,
-      userId: user.id,
-      title: title.trim(),
-      category,
-      subcategory: subcategory.trim() || aiResult?.subcategory || 'General',
-      description: description.trim(),
-      latitude: location.lat,
-      longitude: location.lng,
-      locationName: location.name.trim(),
-      imageUrls: previewUrl ? [previewUrl] : [],
-      priority,
-      status: 'pending',
-      aiSummary: aiResult?.description ?? 'No AI analysis was run for this report.',
-      aiConfidence: aiResult?.confidence ?? 0,
-    });
-    notificationStore.notify({
-      userId: user.id,
-      title: 'Report received',
-      message: `Thanks for reporting "${report.title}". Our AI analysis is complete and it is now in the triage queue.`,
-      type: 'new_report',
-      reportId: report.id,
-    });
-    reportStore.getUsers().forEach((u) => {
-      if (u.role === 'authority') {
-        notificationStore.notify({
-          userId: u.id,
-          title: 'New citizen report',
-          message: `${report.id}: ${report.title} reported in ${report.locationName}.`,
-          type: 'new_report',
-          reportId: report.id,
-        });
-      }
-    });
-    setSubmittedId(report.id);
-    setSubmitting(false);
-    showToast({ type: 'success', title: 'Report submitted', message: `Your report ${report.id} is now in the queue.` });
+    try {
+      const imagePath = file ? await citizenReportService.uploadImage(user.id, file) : null;
+      const report = await citizenReportService.createReport({
+        userId: user.id,
+        title: title.trim(),
+        category,
+        subcategory: subcategory.trim() || aiResult?.subcategory || 'General',
+        description: description.trim(),
+        latitude: location.lat,
+        longitude: location.lng,
+        locationName: location.name.trim(),
+        imagePath,
+        priority,
+        aiSummary: aiResult?.description ?? 'No AI analysis was run for this report.',
+        aiConfidence: aiResult?.confidence ?? 0,
+      });
+      setSubmittedId(report.id);
+      showToast({ type: 'success', title: 'Report submitted', message: `Your report ${report.id} is now in the queue.` });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Could not submit report',
+        message: err instanceof Error ? err.message : 'Please try again in a moment.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const canSubmit = Boolean(title.trim() && category && description.trim() && priority && location);
@@ -224,8 +230,8 @@ export function ReportIssuePage() {
               <ImageUploader file={file} previewUrl={previewUrl} onChange={setFile} error={imageError} />
             </div>
             <p className="mt-4 rounded-xl bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-800 ring-1 ring-inset ring-sky-200">
-              Photo uploads in this demonstration environment stay on your device and are not sent
-              to any server.
+              Your photo is uploaded securely and attached to your report. It is stored privately
+              and only you can access it.
             </p>
           </div>
         )}
@@ -248,12 +254,13 @@ export function ReportIssuePage() {
               <div>
                 <h2 className="text-lg font-semibold text-navy-900">AI analysis</h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  Simulated analysis — clearly labelled demo results, editable by you.
+                  Powered by AI. Your photo is analysed to suggest a category, title, description
+                  and priority — edit anything you disagree with.
                 </p>
               </div>
               {!aiUsed && (
                 <Button onClick={runAnalysis} loading={analysing}>
-                  <Sparkles className="h-4 w-4" /> Analyse with AI
+                  <Sparkles className="h-4 w-4" /> {aiError ? 'Try again' : 'Analyse with AI'}
                 </Button>
               )}
             </div>
@@ -331,6 +338,10 @@ export function ReportIssuePage() {
                       <dd className="font-medium text-navy-900">{aiResult.category} — {aiResult.subcategory}</dd>
                     </div>
                     <div className="flex gap-2">
+                      <dt className="w-32 shrink-0 text-slate-500">Suggested title</dt>
+                      <dd className="font-medium text-navy-900">{aiResult.title}</dd>
+                    </div>
+                    <div className="flex gap-2">
                       <dt className="w-32 shrink-0 text-slate-500">AI description</dt>
                       <dd className="text-slate-700">{aiResult.description}</dd>
                     </div>
@@ -344,18 +355,30 @@ export function ReportIssuePage() {
                     </div>
                   </dl>
                   <p className="mt-4 text-xs text-slate-400">
-                    Simulated result for demonstration only — not produced by a live AI model.
+                    AI-generated from your photo. Fields above are pre-filled and fully editable.
                   </p>
                 </div>
               </div>
             )}
 
-            {!aiResult && !analysing && (
+            {aiError && !analysing && (
+              <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 p-5 animate-fade-in">
+                <p className="flex items-center gap-2 text-sm font-semibold text-rose-700">
+                  <AlertTriangle className="h-4 w-4" /> Analysis could not be completed
+                </p>
+                <p className="mt-1.5 text-sm text-rose-700">{aiError}</p>
+                <p className="mt-1.5 text-xs text-rose-600">
+                  You can try again with a clearer photo, or continue and fill in the details yourself.
+                </p>
+              </div>
+            )}
+
+            {!aiResult && !analysing && !aiError && (
               <div className="mt-6">
                 <EmptyState
                   icon={<Sparkles className="h-7 w-7" />}
                   title="No analysis yet"
-                  message="Run the simulated AI analysis to pre-fill category, description and priority — then edit anything you disagree with."
+                  message="Run the AI analysis to pre-fill the category, title, description and priority from your photo — then edit anything you disagree with."
                 />
               </div>
             )}
