@@ -33,11 +33,13 @@ const PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL');
 const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
 
-// Gemini model names are retired over time. Use the configured model when set,
-// otherwise use a fast flash model first, with a newer fallback if it is retired.
+// Gemini model names are retired over time and older models become unavailable
+// to new projects. Use the configured model when set, otherwise try the model
+// Google currently recommends for new projects first, then other fast flash
+// models as fallbacks (a retired/unknown model answers 404 and we move on).
 const MODEL_CANDIDATES: string[] = GEMINI_MODEL
   ? [GEMINI_MODEL]
-  : ['gemini-2.5-flash', 'gemini-3.8-flash'];
+  : ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
 
 // Confirm at boot whether the function is configured, without ever printing the key.
 console.log('[analyze-civic-image] boot', {
@@ -251,7 +253,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         );
       } catch (err) {
         console.error('[analyze-civic-image] Gemini request failed:', err);
-        return json({ error: 'Could not reach the AI service. Please try again.' }, 502);
+        continue outer; // network hiccup — try the next candidate model
       }
 
       const responseText = await response.text();
@@ -269,9 +271,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
         responseText.slice(0, 600)
       );
 
-      if (response.status === 404) break; // model retired — try the next candidate
-      if (response.status === 400 && requestBody === fastBody) continue; // retry without thinking
-      break outer; // any other error is not worth retrying
+      // 404 = retired/unknown model, 429/503 = transient overload. In every case
+      // moving straight to the next candidate model is the fastest route to a
+      // working analysis, so retry against the next model rather than giving up.
+      if (response.status === 404 || response.status === 429 || response.status === 503) {
+        continue outer;
+      }
+      // Some models reject "thinking budget 0" — retry the same model without it.
+      if (response.status === 400 && requestBody === fastBody) continue;
+      continue outer; // anything else — try the next candidate, else fail below
     }
   }
 
