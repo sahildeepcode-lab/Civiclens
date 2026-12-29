@@ -4,8 +4,7 @@ import {
   BarChart3,
   CheckCircle2,
   Clock,
-  Info,
-  Timer,
+  Loader2,
 } from 'lucide-react';
 import {
   Bar,
@@ -24,10 +23,13 @@ import {
 } from 'recharts';
 import type { ReportCategory, ReportPriority } from '@/types';
 import { REPORT_CATEGORIES } from '@/types';
-import { useReports } from '@/hooks/useReports';
+import { useAllReports } from '@/hooks/useReports';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { ChartCard } from '@/components/dashboard/ChartCard';
 import { Select, Field } from '@/components/ui/Input';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
+import { Button } from '@/components/ui/Button';
 import { CATEGORY_COLORS } from '@/data/mockData';
 import { PRIORITY_LABELS, STATUS_LABELS } from '@/utils/format';
 
@@ -53,8 +55,15 @@ const STATUS_COLORS: Record<string, string> = {
   Rejected: '#F43F5E',
 };
 
+const tooltipStyle = {
+  borderRadius: '0.75rem',
+  border: '1px solid #E2E8F0',
+  boxShadow: '0 4px 16px rgba(16,29,54,0.08)',
+  fontSize: '12px',
+};
+
 export function AnalyticsPage() {
-  const reports = useReports();
+  const { reports, loading, error, refresh } = useAllReports();
   const [range, setRange] = useState('');
   const [category, setCategory] = useState<'' | ReportCategory>('');
 
@@ -69,22 +78,15 @@ export function AnalyticsPage() {
 
   const total = filtered.length;
   const resolved = filtered.filter((r) => r.status === 'resolved').length;
-  const pending = filtered.filter((r) => r.status === 'pending' || r.status === 'under_review').length;
-
-  const avgResolutionDays = useMemo(() => {
-    const resolvedReports = filtered.filter((r) => r.status === 'resolved' && r.resolutionEvidence);
-    if (!resolvedReports.length) return null;
-    const sum = resolvedReports.reduce(
-      (acc, r) => acc + (+new Date(r.resolutionEvidence!.resolvedAt) - +new Date(r.createdAt)) / 86_400_000,
-      0
-    );
-    return Math.round((sum / resolvedReports.length) * 10) / 10;
-  }, [filtered]);
+  const pending = filtered.filter((r) => r.status === 'pending').length;
+  const inProgress = filtered.filter((r) => r.status === 'in_progress').length;
 
   const byCategory = useMemo(() => {
     const counts = new Map<string, number>();
     filtered.forEach((r) => counts.set(r.category, (counts.get(r.category) ?? 0) + 1));
-    return Array.from(counts.entries()).map(([name, value]) => ({ name, value }));
+    return Array.from(counts.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
   }, [filtered]);
 
   const byPriority = useMemo(
@@ -105,22 +107,36 @@ export function AnalyticsPage() {
   );
 
   const overTime = useMemo(() => {
-    const buckets = new Map<string, { reported: number; resolved: number }>();
+    const buckets = new Map<string, { ts: number; reported: number; resolved: number }>();
     filtered.forEach((r) => {
       const d = new Date(r.createdAt);
       const key = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const cur = buckets.get(key) ?? { reported: 0, resolved: 0 };
+      const cur = buckets.get(key) ?? { ts: d.getTime(), reported: 0, resolved: 0 };
       cur.reported += 1;
       if (r.status === 'resolved') cur.resolved += 1;
       buckets.set(key, cur);
     });
-    return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));
+    // Reports arrive newest-first; render the trend chronologically.
+    return Array.from(buckets.entries())
+      .sort((a, b) => a[1].ts - b[1].ts)
+      .map(([date, v]) => ({ date, reported: v.reported, resolved: v.resolved }));
+  }, [filtered]);
+
+  const byDepartment = useMemo(() => {
+    const counts = new Map<string, number>();
+    filtered.forEach((r) => {
+      const name = r.assignedDepartment?.trim() || 'Unassigned';
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
   }, [filtered]);
 
   const geo = useMemo(() => {
     const counts = new Map<string, number>();
     filtered.forEach((r) => {
-      const district = r.locationName.split(',').pop()?.trim() ?? 'Unknown';
+      const district = r.locationName.split(',').pop()?.trim() || 'Unknown';
       counts.set(district, (counts.get(district) ?? 0) + 1);
     });
     return Array.from(counts.entries())
@@ -128,50 +144,70 @@ export function AnalyticsPage() {
       .sort((a, b) => b.value - a.value);
   }, [filtered]);
 
-  const tooltipStyle = {
-    borderRadius: '0.75rem',
-    border: '1px solid #E2E8F0',
-    boxShadow: '0 4px 16px rgba(16,29,54,0.08)',
-    fontSize: '12px',
-  };
+  const header = (
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl">Analytics</h1>
+        <p className="mt-1.5 text-slate-600">Live trends and performance across all civic reports.</p>
+      </div>
+      <div className="flex gap-3">
+        <Field label="Date range">
+          <Select value={range} onChange={(e) => setRange(e.target.value)} className="w-44">
+            {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Category">
+          <Select value={category} onChange={(e) => setCategory(e.target.value as '' | ReportCategory)} className="w-48">
+            <option value="">All categories</option>
+            {REPORT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </Select>
+        </Field>
+      </div>
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-7xl animate-fade-in">
+        {header}
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => <SkeletonCard key={i} />)}
+        </div>
+        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-80 w-full" />)}
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState
+          icon={<AlertTriangle className="h-7 w-7" />}
+          title="Could not load analytics"
+          message={error}
+          action={<Button onClick={refresh}>Try again</Button>}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-7xl animate-fade-in">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl">Analytics</h1>
-          <p className="mt-1.5 text-slate-600">Trends and performance across the demonstration dataset.</p>
-        </div>
-        <div className="flex gap-3">
-          <Field label="Date range">
-            <Select value={range} onChange={(e) => setRange(e.target.value)} className="w-44">
-              {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </Select>
-          </Field>
-          <Field label="Category">
-            <Select value={category} onChange={(e) => setCategory(e.target.value as '' | ReportCategory)} className="w-48">
-              <option value="">All categories</option>
-              {REPORT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </Select>
-          </Field>
-        </div>
-      </div>
-
-      <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-sky-50 px-3.5 py-1.5 text-xs font-medium text-sky-800 ring-1 ring-inset ring-sky-200">
-        <Info className="h-3.5 w-3.5" /> Demonstration data — figures update as reports change in this demo environment.
-      </p>
+      {header}
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Total Reports" value={total} icon={BarChart3} tone="blue" />
-        <StatCard label="Resolution Rate" value={`${total ? Math.round((resolved / total) * 100) : 0}%`} icon={CheckCircle2} tone="emerald" hint={`${resolved} resolved`} />
-        <StatCard label="Pending Issues" value={pending} icon={Clock} tone="amber" hint="Awaiting triage or review" />
+        <StatCard label="Pending" value={pending} icon={Clock} tone="amber" hint="Awaiting triage" />
         <StatCard
-          label="Avg. Resolution Time"
-          value={avgResolutionDays !== null ? `${avgResolutionDays}d` : '—'}
-          icon={Timer}
-          tone="sky"
-          hint={avgResolutionDays !== null ? 'From resolved sample reports' : 'No resolved reports in range'}
+          label="Resolved"
+          value={resolved}
+          icon={CheckCircle2}
+          tone="emerald"
+          hint={`${total ? Math.round((resolved / total) * 100) : 0}% resolution rate`}
         />
+        <StatCard label="In Progress" value={inProgress} icon={Loader2} tone="sky" hint="Work underway" />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
@@ -233,7 +269,19 @@ export function AnalyticsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Geographic Issue Patterns" subtitle="Reports per district" className="lg:col-span-2">
+        <ChartCard title="Reports by Department" subtitle="Assigned department across filtered reports">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={byDepartment} layout="vertical" margin={{ left: 40, right: 12 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" horizontal={false} />
+              <XAxis type="number" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} allowDecimals={false} />
+              <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 11, fill: '#334155' }} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,99,235,0.06)' }} />
+              <Bar dataKey="value" name="Reports" fill="#0EA5E9" radius={[0, 6, 6, 0]} barSize={16} />
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
+
+        <ChartCard title="Geographic Issue Patterns" subtitle="Reports per district">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={geo} margin={{ left: -20, right: 12 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" vertical={false} />

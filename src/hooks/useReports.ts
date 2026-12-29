@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { reportStore } from '@/services/reportService';
 import { citizenReportService } from '@/services/citizenReportService';
 import { adminReportService } from '@/services/adminReportService';
+import { publicReportService } from '@/services/publicReportService';
 import type { AdminReport, Department } from '@/services/adminReportService';
 import { useAuth } from '@/context/AuthContext';
 import type { ActivityEntry, Report, User } from '@/types';
@@ -120,6 +121,23 @@ export function useAllReports(): {
   return { reports: data, loading, error, refresh };
 }
 
+/**
+ * Public-safe report feed for the Explore page. Row visibility is governed by
+ * the existing `reports` RLS policy; only public-safe fields are selected.
+ */
+export function usePublicReports(): {
+  reports: Report[];
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+} {
+  const { data, loading, error, refresh } = useSupabaseResource<Report[]>(
+    () => publicReportService.listPublicReports(),
+    []
+  );
+  return { reports: data, loading, error, refresh };
+}
+
 /** Directory of user profiles, used to resolve report owners. */
 export function useCitizens(): { users: User[]; loading: boolean; error: string | null } {
   const { data, loading, error } = useSupabaseResource<User[]>(
@@ -134,12 +152,13 @@ export function useDepartments(): {
   departments: Department[];
   loading: boolean;
   error: string | null;
+  refresh: () => void;
 } {
-  const { data, loading, error } = useSupabaseResource<Department[]>(
+  const { data, loading, error, refresh } = useSupabaseResource<Department[]>(
     () => adminReportService.listDepartments(),
     []
   );
-  return { departments: data, loading, error };
+  return { departments: data, loading, error, refresh };
 }
 
 /** Recent report history entries rendered as an admin activity feed. */

@@ -32,6 +32,12 @@ export interface AdminReport extends Report {
 export interface Department {
   id: string;
   name: string;
+  description?: string | null;
+}
+
+export interface DepartmentInput {
+  name: string;
+  description: string | null;
 }
 
 export interface SaveReportUpdateInput {
@@ -239,11 +245,38 @@ export const adminReportService = {
   async listDepartments(): Promise<Department[]> {
     const { data, error } = await supabase
       .from('departments')
-      .select('id, name')
+      .select('id, name, description')
       .order('name');
 
     if (error) throw new Error(error.message || 'Could not load departments.');
     return (data ?? []) as Department[];
+  },
+
+  /** Create a department. Write access is restricted to admins by table RLS. */
+  async createDepartment(input: DepartmentInput): Promise<void> {
+    const name = input.name.trim();
+    if (!name) throw new Error('A department name is required.');
+    const { error } = await supabase
+      .from('departments')
+      .insert({ name, description: input.description?.trim() || null });
+    if (error) throw new Error(error.message || 'Could not create the department.');
+  },
+
+  /** Rename / re-describe a department. Write access is restricted to admins by table RLS. */
+  async updateDepartment(id: string, input: DepartmentInput): Promise<void> {
+    const name = input.name.trim();
+    if (!name) throw new Error('A department name is required.');
+    const { error } = await supabase
+      .from('departments')
+      .update({ name, description: input.description?.trim() || null })
+      .eq('id', id);
+    if (error) throw new Error(error.message || 'Could not update the department.');
+  },
+
+  /** Delete a department. Write access is restricted to admins by table RLS. */
+  async deleteDepartment(id: string): Promise<void> {
+    const { error } = await supabase.from('departments').delete().eq('id', id);
+    if (error) throw new Error(error.message || 'Could not delete the department.');
   },
 
   /** Directory of profiles (used to resolve report owners). */
