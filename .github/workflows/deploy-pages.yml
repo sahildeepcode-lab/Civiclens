@@ -31,15 +31,12 @@ jobs:
 
       - run: npm ci
 
-      # The Supabase values are inlined into the bundle at build time, so they
-      # must be provided here. Add them under:
-      #   Settings -> Secrets and variables -> Actions -> Variables
-      # as VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.
+      # Supabase values are inlined into the bundle at build time. They come
+      # from the committed `.env.production` file, which holds only the
+      # publishable (public) values. Vite lets process environment variables
+      # override .env files, so none are set here.
       - name: Build
         run: npm run build
-        env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
 
       # GitHub Pages serves 404.html for unknown paths, so copying index.html
       # to it makes client-side routes (e.g. /dashboard) survive a refresh.
