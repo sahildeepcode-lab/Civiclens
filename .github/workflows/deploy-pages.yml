@@ -33,10 +33,12 @@ jobs:
 
       # Supabase values are inlined into the bundle at build time. They come
       # from the committed `.env.production` file, which holds only the
-      # publishable (public) values. Vite lets process environment variables
-      # override .env files, so none are set here.
+      # publishable (public) values. VITE_BASE_PATH points the assets at this
+      # project's Pages subpath.
       - name: Build
         run: npm run build
+        env:
+          VITE_BASE_PATH: /Civiclens/
 
       # GitHub Pages serves 404.html for unknown paths, so copying index.html
       # to it makes client-side routes (e.g. /dashboard) survive a refresh.

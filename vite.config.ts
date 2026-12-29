@@ -3,10 +3,11 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
-  // GitHub Pages serves the site from a /<repo>/ subpath, so the production
-  // build needs a matching base. Local development stays at the root.
-  base: mode === 'production' ? '/Civiclens/' : '/',
+export default defineConfig(() => ({
+  // Hosts serve the site from different paths: GitHub Pages uses a /<repo>/
+  // subpath, while Vercel and local development use the root. The Pages
+  // workflow sets VITE_BASE_PATH=/Civiclens/; everywhere else defaults to the root.
+  base: process.env.VITE_BASE_PATH || '/',
   plugins: [react()],
   resolve: {
     alias: {
