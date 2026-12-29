@@ -21,3 +21,18 @@ export const CATEGORY_DOT_COLORS: Record<ReportCategory, string> = {
   'Public Infrastructure': 'bg-slate-500',
   Other: 'bg-slate-400',
 };
+
+/**
+ * Hex equivalents of {@link CATEGORY_DOT_COLORS}, required by canvas/SVG based
+ * renderers such as Leaflet markers that cannot consume Tailwind class names.
+ */
+export const CATEGORY_HEX_COLORS: Record<ReportCategory, string> = {
+  'Road Damage': '#2563EB',
+  'Waste Management': '#10B981',
+  'Streetlight Problems': '#F59E0B',
+  'Water Leakage': '#0EA5E9',
+  'Damaged Footpaths': '#8B5CF6',
+  'Drainage Problems': '#EC4899',
+  'Public Infrastructure': '#64748B',
+  Other: '#94A3B8',
+};

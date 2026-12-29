@@ -107,7 +107,7 @@ export function ReportIssuePage() {
     }
     if (step === 1) {
       if (!location) {
-        setLocationError('Set your location with GPS or the coordinate fields.');
+        setLocationError('Set your location on the map, search for a place, or enter coordinates.');
         return;
       }
       if (!location.name.trim()) {
@@ -240,7 +240,7 @@ export function ReportIssuePage() {
           <div className="animate-fade-in">
             <h2 className="text-lg font-semibold text-navy-900">Where is the issue?</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Use GPS for precision, or enter coordinates manually if permission is unavailable.
+              Click the map to drop a pin, search for a place, or use your current position.
             </p>
             <div className="mt-6">
               <LocationPicker value={location} onChange={setLocation} error={locationError} />
